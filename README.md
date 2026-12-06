@@ -65,3 +65,7 @@ The command format and Bluetooth service layout come from the Whoop 4.0 reverse-
 ## Notes
 
 TEMPO is a personal project and isn't affiliated with or endorsed by WHOOP, Inc. It's a fitness tool, not a medical device.
+
+## PC test script
+
+`tools/whoop_test.py` checks the band from a Windows PC: `pip install bleak`, then `python tools/whoop_test.py`. It turns on the heart-rate broadcast and prints live heart rate for 60 seconds.
