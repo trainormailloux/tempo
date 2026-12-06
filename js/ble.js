@@ -1,0 +1,105 @@
+// Talks to a Whoop 4.0 over Web Bluetooth (Chrome on a computer or Android, Bluefy/WebBLE on iPhone).
+import { UUID, CATEGORY, buildCommand, parseHeartRate } from './protocol.js';
+import { store, logSample, flushMinute } from './store.js';
+
+const live = { hr: null, rr: [], connected: false, status: 'idle', error: null };
+const subs = new Set();
+let device = null, server = null, cmdChar = null, counter = 1;
+
+const emit = () => subs.forEach((f) => f({ ...live }));
+export const onLive = (f) => { subs.add(f); f({ ...live }); return () => subs.delete(f); };
+export const liveState = () => ({ ...live });
+export const bluetoothAvailable = () => typeof navigator !== 'undefined' && !!navigator.bluetooth;
+
+function setStatus(status, error = null) { live.status = status; live.error = error; emit(); }
+
+export async function pickBand() {
+  if (!bluetoothAvailable()) throw new Error('This browser has no Bluetooth. On iPhone, open TEMPO in the Bluefy app.');
+  setStatus('searching');
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'WHOOP' }, { namePrefix: 'Whoop' }],
+      optionalServices: [UUID.service, UUID.heartRate, UUID.battery]
+    });
+  } catch (e) {
+    setStatus('idle', e.name === 'NotFoundError' ? null : e.message);
+    throw e;
+  }
+  store.update((s) => { s.band.name = device.name || 'Whoop band'; s.mode = 'live'; });
+  device.addEventListener('gattserverdisconnected', onDisconnect);
+  await connect();
+}
+
+export async function reconnect() {
+  if (!bluetoothAvailable()) return false;
+  if (!device && navigator.bluetooth.getDevices) {
+    const known = await navigator.bluetooth.getDevices();
+    device = known.find((d) => (d.name || '').toUpperCase().startsWith('WHOOP')) || null;
+    if (device) device.addEventListener('gattserverdisconnected', onDisconnect);
+  }
+  if (!device) return false;
+  await connect();
+  return true;
+}
+
+async function connect() {
+  setStatus('connecting');
+  try {
+    server = await device.gatt.connect();
+    // Custom service: turn on the heart-rate broadcast.
+    try {
+      const svc = await server.getPrimaryService(UUID.service);
+      cmdChar = await svc.getCharacteristic(UUID.cmdToStrap);
+      try {
+        const reply = await svc.getCharacteristic(UUID.cmdFromStrap);
+        await reply.startNotifications();
+      } catch { /* replies are optional */ }
+      await sendCommand(CATEGORY.HR_BROADCAST, 1);
+    } catch (e) {
+      console.warn('Custom service unavailable; using the standard heart-rate service only', e);
+    }
+    const hrSvc = await server.getPrimaryService(UUID.heartRate);
+    const hrChar = await hrSvc.getCharacteristic(UUID.hrMeasurement);
+    hrChar.addEventListener('characteristicvaluechanged', (ev) => {
+      const { hr, rr } = parseHeartRate(ev.target.value);
+      live.hr = hr;
+      live.rr = [...live.rr, ...rr].slice(-120);
+      logSample(hr, rr);
+      emit();
+    });
+    await hrChar.startNotifications();
+    readBattery();
+    live.connected = true;
+    setStatus('connected');
+  } catch (e) {
+    live.connected = false;
+    setStatus('error', e.message);
+    throw e;
+  }
+}
+
+async function readBattery() {
+  try {
+    const svc = await server.getPrimaryService(UUID.battery);
+    const ch = await svc.getCharacteristic(UUID.batteryLevel);
+    const v = await ch.readValue();
+    store.update((s) => { s.band.battery = v.getUint8(0); });
+  } catch { /* the band may not expose battery this way */ }
+}
+
+export async function sendCommand(category, value) {
+  if (!cmdChar) throw new Error('Not connected to the band');
+  const pkt = buildCommand(counter++, category, value);
+  await cmdChar.writeValueWithResponse(pkt);
+}
+
+function onDisconnect() {
+  flushMinute();
+  live.connected = false; live.hr = null;
+  setStatus('disconnected');
+}
+
+export async function disconnect() {
+  try { if (cmdChar) await sendCommand(CATEGORY.HR_BROADCAST, 0); } catch { /* ignore */ }
+  if (device && device.gatt.connected) device.gatt.disconnect();
+}
