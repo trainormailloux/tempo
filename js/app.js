@@ -129,6 +129,17 @@ function endWorkout() {
   location.hash = '#/strain';
 }
 
+// Next time the alarm should go off, from its time and repeat days (Mon = 0).
+function nextAlarm() {
+  const a = store.get().alarm, now = new Date();
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(now); d.setDate(now.getDate() + i);
+    d.setHours(Math.floor(a.mins / 60), a.mins % 60, 0, 0);
+    if (d > now && a.days[(d.getDay() + 6) % 7]) return d;
+  }
+  return null;
+}
+
 /* ---------- Actions ---------- */
 const actions = {
   async connect() {
@@ -159,6 +170,18 @@ const actions = {
     location.hash = '#/strain';
   },
   'det-dismiss'(el) { store.update((s) => { s.dismissed.push(el.dataset.id); }); location.hash = '#/today'; },
+  async 'buzz-test'() {
+    try { await BLE.setBandAlarm(new Date(Date.now() + 10000)); ui.alarmMsg = 'Buzzing in about 10 seconds. Afterwards, tap "Send alarm to band" to put your real alarm back.'; }
+    catch (e) { ui.alarmMsg = 'Could not reach the band: ' + e.message; }
+    render();
+  },
+  async 'alarm-send'() {
+    const when = nextAlarm();
+    if (!when) { ui.alarmMsg = 'Pick at least one day first.'; render(); return; }
+    try { await BLE.setBandAlarm(when); store.update((s) => { s.band.alarmSet = +when; }); ui.alarmMsg = null; }
+    catch (e) { ui.alarmMsg = 'Could not reach the band: ' + e.message; }
+    render();
+  },
   'alarm-step'(el) { store.update((s) => { s.alarm.mins = (s.alarm.mins + Number(el.dataset.v) + 1440) % 1440; }); render(); },
   'alarm-day'(el) { const i = +el.dataset.v; store.update((s) => { s.alarm.days[i] = !s.alarm.days[i]; }); render(); },
   export() {

@@ -319,7 +319,7 @@ export function alarm(c) {
   const names = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   return `<main class="screen no-tabs">
     ${back('settings', 'Settings')}
-    <div class="col"><h1>Alarm</h1><span class="small muted">Used for your bedtime suggestion.</span></div>
+    <div class="col"><h1>Alarm</h1><span class="small muted">Your band vibrates. It also sets your bedtime suggestion.</span></div>
     <div class="card big" style="flex-direction:row;justify-content:space-between">
       <button class="chip" style="flex:none;width:52px;height:52px;font-size:24px" data-action="alarm-step" data-v="-15" aria-label="15 minutes earlier">−</button>
       <span class="num" style="font-size:40px;white-space:nowrap">${clock(new Date(2000, 0, 1, h, m))}</span>
@@ -327,6 +327,12 @@ export function alarm(c) {
     </div>
     <span style="font-size:13px;font-weight:600">Repeat</span>
     <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px">${names.map((n, i) => `<button class="chip ${a.days[i] ? 'on' : ''}" style="border-radius:12px;min-height:44px;${a.days[i] ? 'background:var(--lime);border-color:var(--lime)' : ''}" data-action="alarm-day" data-v="${i}" aria-pressed="${a.days[i]}">${n}</button>`).join('')}</div>
-    <div class="note info small">Buzzing the band itself is still being decoded. For now TEMPO uses this time to plan your sleep. Set your phone alarm too.</div>
+    ${c.s.band.alarmSet && c.s.band.alarmSet > Date.now() ? `<div class="note good small">On your band: ${new Date(c.s.band.alarmSet).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</div>` : ''}
+    ${c.alarmMsg ? `<div class="note info small">${esc(c.alarmMsg)}</div>` : ''}
+    <div style="flex:1"></div>
+    ${c.live.connected ? `<button class="btn ghost" data-action="buzz-test">Test buzz now</button>
+    <button class="btn" data-action="alarm-send">Send alarm to band</button>`
+    : `<div class="note warn small">Connect your band to set its alarm. <a href="#/settings" style="text-decoration:underline">Go to settings</a></div>`}
+    <span class="tiny muted" style="text-align:center;line-height:1.45">The band holds one alarm at a time, so send it again each evening. Keep a phone alarm as a backup until you trust it.</span>
   </main>`;
 }

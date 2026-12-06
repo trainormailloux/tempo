@@ -41,6 +41,16 @@ export function buildCommand(counter, category, value) {
   return new Uint8Array([...body, crc & 0xff, (crc >>> 8) & 0xff, (crc >>> 16) & 0xff, (crc >>> 24) & 0xff]);
 }
 
+// Alarm: aa 10 00 57 | 23 | counter | 42 01 | unix time (UTC seconds, little-endian) | 00 00 00 00 | CRC-32.
+// The band buzzes when its clock reaches that time. Setting it a few seconds ahead = buzz now.
+const HEADER_16 = [0xaa, 0x10, 0x00, 0x57];
+export function buildAlarm(counter, unixSeconds) {
+  const t = unixSeconds >>> 0;
+  const body = [...HEADER_16, 0x23, counter & 0xff, 0x42, 0x01, t & 0xff, (t >>> 8) & 0xff, (t >>> 16) & 0xff, (t >>> 24) & 0xff, 0, 0, 0, 0];
+  const crc = crc32(body.slice(4));
+  return new Uint8Array([...body, crc & 0xff, (crc >>> 8) & 0xff, (crc >>> 16) & 0xff, (crc >>> 24) & 0xff]);
+}
+
 export const toHex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
 
 // Rebuilds the documented packets; returns true when the checksum logic matches.
@@ -51,7 +61,8 @@ export function selfTest() {
     [0x8c, 0x03, 0x01, 'aa0800a8238c03017d5ec627'],
     [0x8d, 0x03, 0x00, 'aa0800a8238d0300dc040351']
   ];
-  return known.every(([cnt, cat, val, hex]) => toHex(buildCommand(cnt, cat, val)) === hex);
+  const alarmOk = toHex(buildAlarm(0x6d, 0x666536d0)) === 'aa100057236d4201d036656600000000f62deb81';
+  return alarmOk && known.every(([cnt, cat, val, hex]) => toHex(buildCommand(cnt, cat, val)) === hex);
 }
 
 // Standard Bluetooth Heart Rate Measurement (0x2A37).

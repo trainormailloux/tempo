@@ -29,7 +29,7 @@ You can also tap **Try it with sample data** to explore every screen without a b
 ## Being worked on
 
 - Downloading the band's stored overnight data (so the app doesn't need to stay open)
-- Setting the band's haptic alarm
+- Reliable alarm timing (setting it works; testing how consistent it is)
 - Apple Health and Strava (need the App Store version)
 
 ## How the scores work
@@ -69,3 +69,5 @@ TEMPO is a personal project and isn't affiliated with or endorsed by WHOOP, Inc.
 ## PC test script
 
 `tools/whoop_test.py` checks the band from a Windows PC: `pip install bleak`, then `python tools/whoop_test.py`. It turns on the heart-rate broadcast and prints live heart rate for 60 seconds.
+
+`tools/whoop_buzz.py` makes the band vibrate from a PC by setting its alarm a few seconds ahead: `python tools/whoop_buzz.py` (or add a number of seconds).

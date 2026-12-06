@@ -1,5 +1,5 @@
 // Talks to a Whoop 4.0 over Web Bluetooth (Chrome on a computer or Android, Bluefy/WebBLE on iPhone).
-import { UUID, CATEGORY, buildCommand, parseHeartRate } from './protocol.js';
+import { UUID, CATEGORY, buildCommand, buildAlarm, parseHeartRate } from './protocol.js';
 import { store, logSample, flushMinute } from './store.js';
 
 const live = { hr: null, rr: [], connected: false, status: 'idle', error: null };
@@ -91,6 +91,12 @@ export async function sendCommand(category, value) {
   if (!cmdChar) throw new Error('Not connected to the band');
   const pkt = buildCommand(counter++, category, value);
   await cmdChar.writeValueWithResponse(pkt);
+}
+
+// Sets the band's vibrating alarm for a Date. The band holds one alarm at a time.
+export async function setBandAlarm(when) {
+  if (!cmdChar) throw new Error('Connect your band first');
+  await cmdChar.writeValueWithResponse(buildAlarm(counter++, Math.floor(when.getTime() / 1000)));
 }
 
 function onDisconnect() {
