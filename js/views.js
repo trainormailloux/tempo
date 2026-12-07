@@ -292,6 +292,14 @@ export function settings(c) {
         : `<button class="btn" data-action="${b.name ? 'reconnect' : 'connect'}" style="min-height:44px" ${c.btAvailable ? '' : 'disabled'}>${b.name ? 'Reconnect' : 'Connect my band'}</button>`}</div>
       ${c.btAvailable ? '' : '<span class="small muted">No Bluetooth in this browser. On iPhone, open TEMPO in the Bluefy app.</span>'}
     </div>
+    ${c.live.connected ? `<div class="card small" style="gap:6px"><span style="font-size:13px;font-weight:600">Band diagnostics</span>
+      <div class="between"><span class="muted">Heart rate service</span><span>${c.live.hr ? 'Working' : 'Connected'}</span></div>
+      <div class="between"><span class="muted">Command channel</span><span style="color:${c.diag.cmdChar ? 'var(--lime)' : 'var(--amber)'}">${c.diag.cmdChar ? 'Found' : c.diag.customService === false ? 'Not found' : 'Checking'}</span></div>
+      <div class="col"><span class="muted">Services seen</span><span style="word-break:break-all;font-family:monospace;font-size:11px">${esc(c.diag.services.join(', ') || 'none listed')}</span></div>
+      <div class="col"><span class="muted">Last command</span><span style="word-break:break-all;font-family:monospace;font-size:11px">${esc(c.diag.lastSent || '–')}</span><span>${esc(c.diag.lastResult || '')}</span></div>
+      <div class="col"><span class="muted">Band replies</span><span style="word-break:break-all;font-family:monospace;font-size:11px">${esc(c.diag.replies.join(' | ') || 'none yet')}</span></div>
+      <div class="col"><span class="muted">Test packet for nRF Connect (buzz 60 s from now)</span><span style="word-break:break-all;font-family:monospace;font-size:11px;user-select:all">${c.testPacket}</span></div>
+    </div>` : ''}
     <div class="note warn small">Never connect this band to the official Whoop app. A firmware update could stop it working with TEMPO.</div>
     <div class="card" style="padding:4px 16px;gap:0">
       <a class="list-row" href="#/alarm"><span style="flex:1;font-size:14px">Alarm</span><span class="small muted">${clock(new Date(2000, 0, 1, ah, am))}</span>${icon('next', 16, 'var(--quiet)')}</a>

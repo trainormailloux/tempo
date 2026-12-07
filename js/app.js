@@ -3,6 +3,7 @@ import { demoMinutes } from './demo.js';
 import * as M from './metrics.js';
 import * as V from './views.js';
 import * as BLE from './ble.js';
+import { buildAlarm, toHex } from './protocol.js';
 
 const root = document.getElementById('app');
 let live = BLE.liveState();
@@ -37,7 +38,7 @@ function context() {
   const dayStart = new Date(now); dayStart.setHours(0, 0, 0, 0);
   const detected = s.settings.autoDetect ? M.detectWorkouts(minutes, now, p, s.workouts, s.dismissed) : [];
   const todayWorkouts = s.workouts.filter((w) => w.start >= +dayStart);
-  const c = { s, minutes, p, live, rec, todaySum: rec.today, detected, todayWorkouts, btAvailable: BLE.bluetoothAvailable(), ...ui, wk };
+  const c = { s, minutes, p, live, rec, todaySum: rec.today, detected, todayWorkouts, btAvailable: BLE.bluetoothAvailable(), ...ui, wk, diag: BLE.diag, testPacket: toHex(buildAlarm(1, Math.floor(Date.now() / 1000) + 60)) };
   if (route().name === 'trends') {
     c.trend = [];
     for (let i = ui.trendDays - 1; i >= 0; i--) {
@@ -96,7 +97,7 @@ BLE.onLive((l) => {
   live = l;
   const n = route().name;
   if (n === 'today' || n === 'welcome' || n === 'workout') render();
-  else if (n === 'settings' && (prev.status !== l.status || prev.connected !== l.connected)) render();
+  else if ((n === 'settings' || n === 'alarm') && document.activeElement?.tagName !== 'INPUT') render();
   if (l.status === 'connected' && prev.status !== 'connected' && n === 'welcome') location.hash = '#/today';
 });
 

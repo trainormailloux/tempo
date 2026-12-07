@@ -3,6 +3,9 @@ import { UUID, CATEGORY, buildCommand, buildAlarm, parseHeartRate } from './prot
 import { store, logSample, flushMinute } from './store.js';
 
 const live = { hr: null, rr: [], connected: false, status: 'idle', error: null };
+// What the band connection actually found, shown in Settings → Band diagnostics.
+export const diag = { customService: null, cmdChar: false, services: [], lastSent: null, lastResult: null, replies: [] };
+const hex = (dv) => Array.from(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength), (b) => b.toString(16).padStart(2, '0')).join('');
 const subs = new Set();
 let device = null, server = null, cmdChar = null, counter = 1;
 
@@ -48,14 +51,23 @@ async function connect() {
     server = await device.gatt.connect();
     // Custom service: turn on the heart-rate broadcast.
     try {
+      const all = await server.getPrimaryServices();
+      diag.services = all.map((x) => x.uuid);
+    } catch { /* listing is optional */ }
+    try {
       const svc = await server.getPrimaryService(UUID.service);
+      diag.customService = true;
       cmdChar = await svc.getCharacteristic(UUID.cmdToStrap);
+      diag.cmdChar = true;
       try {
         const reply = await svc.getCharacteristic(UUID.cmdFromStrap);
+        reply.addEventListener('characteristicvaluechanged', (ev) => { diag.replies = [hex(ev.target.value), ...diag.replies].slice(0, 6); emit(); });
         await reply.startNotifications();
       } catch { /* replies are optional */ }
       await sendCommand(CATEGORY.HR_BROADCAST, 1);
     } catch (e) {
+      diag.customService = diag.customService || false;
+      diag.lastResult = 'Command channel not found: ' + e.message;
       console.warn('Custom service unavailable; using the standard heart-rate service only', e);
     }
     const hrSvc = await server.getPrimaryService(UUID.heartRate);
@@ -89,14 +101,27 @@ async function readBattery() {
 
 export async function sendCommand(category, value) {
   if (!cmdChar) throw new Error('Not connected to the band');
-  const pkt = buildCommand(counter++, category, value);
-  await cmdChar.writeValueWithResponse(pkt);
+  await write(buildCommand(counter++, category, value));
+}
+
+async function write(pkt) {
+  diag.lastSent = Array.from(pkt, (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    if (cmdChar.writeValueWithResponse) await cmdChar.writeValueWithResponse(pkt);
+    else await cmdChar.writeValue(pkt);
+    diag.lastResult = 'Sent OK at ' + new Date().toLocaleTimeString();
+  } catch (e) {
+    diag.lastResult = 'Write failed: ' + e.message;
+    emit();
+    throw e;
+  }
+  emit();
 }
 
 // Sets the band's vibrating alarm for a Date. The band holds one alarm at a time.
 export async function setBandAlarm(when) {
-  if (!cmdChar) throw new Error('Connect your band first');
-  await cmdChar.writeValueWithResponse(buildAlarm(counter++, Math.floor(when.getTime() / 1000)));
+  if (!cmdChar) throw new Error(diag.customService === false ? "TEMPO couldn't find the band's command channel (see Band diagnostics)" : 'Connect your band first');
+  await write(buildAlarm(counter++, Math.floor(when.getTime() / 1000)));
 }
 
 function onDisconnect() {
