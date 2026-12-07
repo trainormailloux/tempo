@@ -72,7 +72,7 @@ export function today(c) {
   const band = c.s.band;
   const liveHrv = M.rmssd(c.live.rr.slice(-60));
   const status = c.s.mode === 'demo' ? 'Sample data'
-    : c.live.connected ? `Live${band.battery != null ? ' · ' + band.battery + '%' : ''}`
+    : c.live.connected ? 'Live'
     : band.lastSync ? 'Synced ' + clock(band.lastSync) : 'Not connected';
   const recText = sc == null
     ? (rec.calibrating ? `Learning your normal: ${rec.calibrating} more night${rec.calibrating > 1 ? 's' : ''}.` : 'Wear your band overnight to get a score.')
@@ -84,7 +84,7 @@ export function today(c) {
       <a class="pill" href="#/settings">${status} ${icon('gear', 14)}</a>
     </div>
     ${modeNote(c)}
-    ${band.battery != null && band.battery < 20 && c.s.settings.lowBattery ? `<div class="note warn">Band battery is at ${band.battery}%. Charge it before bed so you don't lose tonight's sleep.</div>` : ''}
+    
     ${detected ? `<a class="note good row" href="#/detected/${detected.id}">${icon('strain', 18, 'var(--lime)')}<span style="flex:1">Workout detected at ${clock(detected.start)}. Tap to review</span>${icon('next', 16, 'var(--lime)')}</a>` : ''}
     <a class="card big" href="#/recovery">
       <span class="label">RECOVERY ›</span>
@@ -286,7 +286,7 @@ export function settings(c) {
     <div class="card">
       <div class="row"><span style="width:42px;height:32px;border-radius:11px;background:#2D4190;border:1px solid #3A4E95"></span>
         <div class="col" style="flex:1"><span style="font-size:14.5px;font-weight:600">${esc(b.name || (s.mode === 'demo' ? 'Sample band' : 'No band yet'))}</span>
-        <span class="small muted">${c.live.connected ? 'Connected' : st === 'connecting' ? 'Connecting…' : 'Not connected'}${b.battery != null ? ' · battery ' + b.battery + '%' : ''}</span></div></div>
+        <span class="small muted">${c.live.connected ? 'Connected' : st === 'connecting' ? 'Connecting…' : 'Not connected'}${b.battery != null ? ' · charger pack ' + b.battery + '%' : ''}</span></div></div>
       ${c.live.error ? `<span class="small" style="color:var(--amber)">${esc(c.live.error)}</span>` : ''}
       <div class="row">${c.live.connected ? '<button class="btn ghost" data-action="disconnect" style="min-height:44px">Disconnect</button>'
         : `<button class="btn" data-action="${b.name ? 'reconnect' : 'connect'}" style="min-height:44px" ${c.btAvailable ? '' : 'disabled'}>${b.name ? 'Reconnect' : 'Connect my band'}</button>`}</div>
@@ -294,6 +294,7 @@ export function settings(c) {
     </div>
     ${c.live.connected ? `<div class="card small" style="gap:6px"><span style="font-size:13px;font-weight:600">Band diagnostics</span>
       <div class="between"><span class="muted">Heart rate service</span><span>${c.live.hr ? 'Working' : 'Connected'}</span></div>
+      <div class="between"><span class="muted">Band clock synced</span><span>${esc(c.diag.clockSynced || 'not yet')}</span></div>
       <div class="between"><span class="muted">Command channel</span><span style="color:${c.diag.cmdChar ? 'var(--lime)' : 'var(--amber)'}">${c.diag.cmdChar ? 'Found' : c.diag.customService === false ? 'Not found' : 'Checking'}</span></div>
       <div class="col"><span class="muted">Services seen</span><span style="word-break:break-all;font-family:monospace;font-size:11px">${esc(c.diag.services.join(', ') || 'none listed')}</span></div>
       <div class="col"><span class="muted">Last command</span><span style="word-break:break-all;font-family:monospace;font-size:11px">${esc(c.diag.lastSent || '–')}</span><span>${esc(c.diag.lastResult || '')}</span></div>
@@ -308,7 +309,7 @@ export function settings(c) {
     </div>
     <div class="card" style="padding:4px 16px;gap:0">
       ${toggle('autoDetect', 'Auto-detect workouts', 'Asks you when your heart rate stays raised')}
-      ${toggle('lowBattery', 'Low battery warning', 'Shows on Today when the band is under 20%')}
+      ${toggle('lowBattery', 'Low battery warning', 'Coming once the band\'s own battery reading is decoded', true)}
       ${toggle('health', 'Apple Health', 'Needs the iPhone App Store version', true)}
       ${toggle('strava', 'Strava matching', 'Coming in a later update', true)}
     </div>

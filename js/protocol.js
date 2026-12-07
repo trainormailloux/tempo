@@ -35,6 +35,30 @@ export function crc32(bytes) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+// Generic frame: [AA][length LE u16][CRC-8 of length][23][seq][cmd][data...][CRC-32 LE]
+// length = payload bytes + 4; CRC-8 uses polynomial 0x07. Matches every documented packet.
+function crc8(bytes) {
+  let c = 0;
+  for (const b of bytes) { c ^= b; for (let k = 0; k < 8; k++) c = c & 0x80 ? ((c << 1) ^ 0x07) & 0xff : (c << 1) & 0xff; }
+  return c;
+}
+const u32le = (v) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+export function buildFrame(seq, cmd, data = []) {
+  const payload = [0x23, seq & 0xff, cmd, ...data];
+  const len = payload.length + 4;
+  const lenBytes = [len & 0xff, (len >>> 8) & 0xff];
+  const crc = crc32(payload);
+  return new Uint8Array([0xaa, ...lenBytes, crc8(lenBytes), ...payload, ...u32le(crc)]);
+}
+
+export const CMD = { SET_CLOCK: 0x0a, ALARM: 0x42 };
+
+// Sets the band's clock. A stuck or wrong clock stops alarms from going off.
+// Payload: unix time (LE u32) + 0x01 commit byte (a 4-byte payload is silently ignored).
+export function buildSetClock(seq, unixSeconds) {
+  return buildFrame(seq, CMD.SET_CLOCK, [...u32le(unixSeconds >>> 0), 0x01]);
+}
+
 export function buildCommand(counter, category, value) {
   const body = [...HEADER_8, 0x23, counter & 0xff, category, value];
   const crc = crc32(body.slice(4));
@@ -61,7 +85,8 @@ export function selfTest() {
     [0x8c, 0x03, 0x01, 'aa0800a8238c03017d5ec627'],
     [0x8d, 0x03, 0x00, 'aa0800a8238d0300dc040351']
   ];
-  const alarmOk = toHex(buildAlarm(0x6d, 0x666536d0)) === 'aa100057236d4201d036656600000000f62deb81';
+  const alarmOk = toHex(buildAlarm(0x6d, 0x666536d0)) === 'aa100057236d4201d036656600000000f62deb81'
+    && toHex(buildFrame(0x6d, 0x42, [0x01, 0xd0, 0x36, 0x65, 0x66, 0, 0, 0, 0])) === 'aa100057236d4201d036656600000000f62deb81';
   return alarmOk && known.every(([cnt, cat, val, hex]) => toHex(buildCommand(cnt, cat, val)) === hex);
 }
 

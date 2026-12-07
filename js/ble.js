@@ -1,5 +1,5 @@
 // Talks to a Whoop 4.0 over Web Bluetooth (Chrome on a computer or Android, Bluefy/WebBLE on iPhone).
-import { UUID, CATEGORY, buildCommand, buildAlarm, parseHeartRate } from './protocol.js';
+import { UUID, CATEGORY, buildCommand, buildAlarm, buildSetClock, parseHeartRate } from './protocol.js';
 import { store, logSample, flushMinute } from './store.js';
 
 const live = { hr: null, rr: [], connected: false, status: 'idle', error: null };
@@ -65,6 +65,7 @@ async function connect() {
         reply.addEventListener('characteristicvaluechanged', (ev) => { diag.replies = [hex(ev.target.value), ...diag.replies].slice(0, 6); emit(); });
         await reply.startNotifications();
       } catch { /* replies are optional */ }
+      await syncClock();
       await sendCommand(CATEGORY.HR_BROADCAST, 1);
     } catch (e) {
       diag.customService = diag.customService || false;
@@ -119,9 +120,18 @@ async function write(pkt) {
   emit();
 }
 
+// Sets the band's clock to the phone's time (UTC seconds).
+export async function syncClock() {
+  if (!cmdChar) return;
+  await write(buildSetClock(counter++, Math.floor(Date.now() / 1000)));
+  diag.clockSynced = new Date().toLocaleTimeString();
+}
+
 // Sets the band's vibrating alarm for a Date. The band holds one alarm at a time.
 export async function setBandAlarm(when) {
   if (!cmdChar) throw new Error(diag.customService === false ? "TEMPO couldn't find the band's command channel (see Band diagnostics)" : 'Connect your band first');
+  await syncClock();
+  await new Promise((r) => setTimeout(r, 300));
   await write(buildAlarm(counter++, Math.floor(when.getTime() / 1000)));
 }
 
