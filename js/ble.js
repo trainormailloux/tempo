@@ -47,6 +47,7 @@ export async function reconnect() {
 
 async function connect() {
   setStatus('connecting');
+  counter = 1;
   try {
     server = await device.gatt.connect();
     // Custom service: turn on the heart-rate broadcast.
@@ -128,6 +129,17 @@ function onDisconnect() {
   flushMinute();
   live.connected = false; live.hr = null;
   setStatus('disconnected');
+}
+
+// Turn the heart-rate broadcast off when TEMPO goes to the background, so the band
+// doesn't keep broadcasting (and draining its battery) after the phone drops the connection.
+// Turn it back on when TEMPO comes back.
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (!cmdChar || !live.connected) return;
+    sendCommand(CATEGORY.HR_BROADCAST, document.hidden ? 0 : 1).catch(() => {});
+  });
+  window.addEventListener('pagehide', () => { if (cmdChar && live.connected) sendCommand(CATEGORY.HR_BROADCAST, 0).catch(() => {}); });
 }
 
 export async function disconnect() {
