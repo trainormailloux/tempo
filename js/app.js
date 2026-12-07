@@ -96,7 +96,7 @@ BLE.onLive((l) => {
   const prev = live;
   live = l;
   const n = route().name;
-  if (n === 'today' || n === 'welcome' || n === 'workout') render();
+  if (n === 'today' || n === 'welcome' || n === 'workout' || n === 'sleep') render();
   else if ((n === 'settings' || n === 'alarm') && document.activeElement?.tagName !== 'INPUT') render();
   if (l.status === 'connected' && prev.status !== 'connected' && n === 'welcome') location.hash = '#/today';
 });
@@ -141,15 +141,27 @@ function nextAlarm() {
   return null;
 }
 
+function alertNote(msg) { ui.alarmMsg = msg; }
+
 /* ---------- Actions ---------- */
 const actions = {
   async connect() {
     try { await BLE.pickBand(); location.hash = '#/today'; } catch (e) { console.warn(e); render(); }
   },
+  // Opening the band picker must be the first thing the tap does (browsers only allow it
+  // straight from a tap), so Reconnect always shows the picker unless the band is still remembered.
   async reconnect() {
-    try { const ok = await BLE.reconnect(); if (!ok) await BLE.pickBand(); } catch (e) { console.warn(e); }
+    try {
+      if (BLE.hasDevice()) await BLE.reconnect();
+      else await BLE.pickBand();
+    } catch (e) {
+      console.warn(e);
+      if (BLE.hasDevice()) { try { await BLE.pickBand(); } catch { /* user closed the picker */ } }
+    }
     render();
   },
+  async sync() { try { await BLE.startSync(); } catch (e) { alertNote(e.message); } render(); },
+  async 'sync-stop'() { await BLE.stopSync(); render(); },
   async disconnect() { await BLE.disconnect(); render(); },
   demo() { store.set({ mode: 'demo' }); location.hash = '#/today'; },
   mode() { store.set({ mode: store.get().mode === 'demo' ? 'live' : 'demo' }); render(); },
@@ -225,6 +237,6 @@ function splash() {
 render();
 splash();
 prune();
-if (store.get().mode === 'live') BLE.reconnect().catch(() => {});
+if (store.get().mode === 'live') Promise.race([BLE.reconnect(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {}).finally(render);
 setInterval(() => { if (route().name === 'today') render(); }, 60000);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});

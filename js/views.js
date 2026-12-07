@@ -32,6 +32,24 @@ export function tabs(active) {
   const t = [['today', 'Today'], ['strain', 'Strain'], ['sleep', 'Sleep'], ['trends', 'Trends']];
   return `<nav class="tabs" aria-label="Main">${t.map(([k, l]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${icon(k, 22)}${l}</a>`).join('')}</nav>`;
 }
+function syncCard(c, compact) {
+  const y = c.live.sync;
+  if (!y || c.s.mode !== 'live') return '';
+  const when = (t) => new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  if (y.active) {
+    return `<div class="note info" style="display:flex;flex-direction:column;gap:8px">
+      <div class="between"><b>Downloading band data…</b><button class="chip" style="flex:none;padding:0 14px;min-height:34px" data-action="sync-stop">Stop</button></div>
+      <span class="small">${y.latest ? 'Up to ' + when(y.latest) : 'Waiting for the band…'} · ${y.records.toLocaleString()} readings</span>
+      <span class="tiny">Keep TEMPO open. Stopping is safe; the next sync picks up where it left off.</span></div>`;
+  }
+  if (compact && y.status === 'idle') return '';
+  const msg = { done: y.records ? `Downloaded ${y.records.toLocaleString()} readings${y.latest ? ' up to ' + when(y.latest) : ''}.` : 'Band data is up to date.',
+    empty: 'The band had no new readings to send.', stopped: 'Download paused. Tap Sync to continue.',
+    interrupted: 'Connection dropped mid-download. Reconnect to continue; nothing saved was lost.', idle: 'Pull the readings stored on your band.' }[y.status] || '';
+  return `<div class="note info between"><span class="small" style="flex:1">${msg}${y.unknown ? ` (${y.unknown} records in a format TEMPO can't read yet)` : ''}</span>
+    ${c.live.connected ? '<button class="chip" style="flex:none;padding:0 14px;min-height:34px" data-action="sync">Sync</button>' : ''}</div>`;
+}
+
 const back = (to, label) => `<a class="back" href="#/${to}">${icon('back', 18)}${label}</a>`;
 
 function modeNote(c) {
@@ -102,7 +120,7 @@ export function today(c) {
       <div class="row" style="align-items:baseline;gap:6px"><span class="num" style="font-size:30px;color:var(--sky)">${t.strain.toFixed(1)}</span><span class="small muted">of 21 · ${M.strainBand(t.strain)}</span></div>
       <div class="bar"><i style="width:${(t.strain / 21) * 100}%;background:var(--sky)"></i><i style="left:${(lo / 21) * 100}%;width:${((hi - lo) / 21) * 100}%;background:transparent;border:1.5px solid var(--ink);border-radius:4px"></i></div>
     </a>
-    ${c.s.mode === 'live' ? `<div class="note info small">TEMPO records while it's open and connected. Downloading the band's stored overnight data is the next feature being built.</div>` : ''}
+    ${syncCard(c, true)}
   </main>${tabs('today')}`;
 }
 
@@ -236,7 +254,7 @@ export function sleep(c) {
       <div class="col small" style="align-items:flex-end;color:var(--soft)"><span><b style="color:var(--ink)">${sl ? hm(sl.asleep) : '–'}</b> asleep</span><span><b style="color:var(--ink)">${hm(need.total)}</b> needed</span></div></div>
       <div class="bar"><i style="width:${t.perf ?? 0}%;background:var(--violet)"></i></div></div>
     <div class="card"><span style="font-size:13px;font-weight:600">Sleep stages</span>
-      ${timeline || `<span class="small muted" style="line-height:1.5">${sl ? 'Sleep stages need the overnight download from the band, which is the next feature being built.' : 'Wear your band to bed to see your night here.'}</span>`}</div>
+      ${timeline || `<span class="small muted" style="line-height:1.5">${sl ? 'Sleep stages are worked out from heart rate and movement, which is the next thing being added.' : 'Wear your band to bed to see your night here.'}</span>`}</div>
     <div class="card small"><span style="font-size:13px;font-weight:600">Why you needed ${hm(need.total)}</span>
       <div class="between" style="color:var(--soft)"><span>Your baseline</span><span>${hm(need.baseline)}</span></div>
       <div class="between" style="color:var(--soft)"><span>Yesterday's strain</span><span>+${hm(need.strainAdd)}</span></div>
@@ -294,6 +312,8 @@ export function settings(c) {
     </div>
     ${c.live.connected ? `<div class="card small" style="gap:6px"><span style="font-size:13px;font-weight:600">Band diagnostics</span>
       <div class="between"><span class="muted">Heart rate service</span><span>${c.live.hr ? 'Working' : 'Connected'}</span></div>
+      <div class="between"><span class="muted">Data channel</span><span>${c.diag.dataChannel ? 'Found' : c.diag.dataChannel === false ? 'Not found' : 'Checking'}</span></div>
+      <div class="col"><span class="muted">Data received</span><span style="font-family:monospace;font-size:11px;word-break:break-all">${esc(Object.entries(c.diag.frames).map(([t, n]) => '0x' + Number(t).toString(16) + ' × ' + n).join(', ') || 'none yet')}${c.diag.lastMeta ? '<br>last batch marker: ' + esc(c.diag.lastMeta) : ''}</span></div>
       <div class="between"><span class="muted">Band battery</span><span>${c.s.band.strapBattery != null ? c.s.band.strapBattery + '%' : 'asking…'}</span></div>
       <div class="between"><span class="muted">Band clock synced</span><span>${esc(c.diag.clockSynced || 'not yet')}</span></div>
       <div class="between"><span class="muted">Command channel</span><span style="color:${c.diag.cmdChar ? 'var(--lime)' : 'var(--amber)'}">${c.diag.cmdChar ? 'Found' : c.diag.customService === false ? 'Not found' : 'Checking'}</span></div>
@@ -302,6 +322,7 @@ export function settings(c) {
       <div class="col"><span class="muted">Band replies</span><span style="word-break:break-all;font-family:monospace;font-size:11px">${esc(c.diag.replies.join(' | ') || 'none yet')}</span></div>
       <div class="col"><span class="muted">Test packet for nRF Connect (buzz 60 s from now)</span><span style="word-break:break-all;font-family:monospace;font-size:11px;user-select:all">${c.testPacket}</span></div>
     </div>` : ''}
+    ${syncCard(c, false)}
     <div class="note warn small">Never connect this band to the official Whoop app. A firmware update could stop it working with TEMPO.</div>
     <div class="card" style="padding:4px 16px;gap:0">
       <a class="list-row" href="#/alarm"><span style="flex:1;font-size:14px">Alarm</span><span class="small muted">${clock(new Date(2000, 0, 1, ah, am))}</span>${icon('next', 16, 'var(--quiet)')}</a>

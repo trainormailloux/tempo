@@ -1,15 +1,95 @@
 // Talks to a Whoop 4.0 over Web Bluetooth (Chrome on a computer or Android, Bluefy/WebBLE on iPhone).
-import { UUID, CATEGORY, CMD, buildCommand, buildAlarm, buildSetClock, buildGetBattery, parseResponse, parseHeartRate } from './protocol.js';
-import { store, logSample, flushMinute } from './store.js';
+import { UUID, CATEGORY, CMD, PACKET, META, buildCommand, buildAlarm, buildSetClock, buildGetBattery, parseResponse, parseHeartRate, buildStartHistory, buildAbortHistory, buildHistoryAck, FrameAssembler, parseHistoryRecord } from './protocol.js';
+import { store, logSample, flushMinute, minuteKey } from './store.js';
 
 const live = { hr: null, rr: [], connected: false, status: 'idle', error: null };
 // What the band connection actually found, shown in Settings → Band diagnostics.
-export const diag = { customService: null, cmdChar: false, services: [], lastSent: null, lastResult: null, replies: [] };
+export const diag = { frames: {}, lastMeta: null, customService: null, cmdChar: false, services: [], lastSent: null, lastResult: null, replies: [] };
 const hex = (dv) => Array.from(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength), (b) => b.toString(16).padStart(2, '0')).join('');
 const subs = new Set();
 let device = null, server = null, cmdChar = null, counter = 1;
 
-const emit = () => subs.forEach((f) => f({ ...live }));
+/* ---------- Downloading the band's stored data ---------- */
+// The band records about one reading per second to its own memory, even when the phone is away.
+// Sending SEND_HISTORY makes it stream those records on the data channel in batches. After each
+// batch (HISTORY_END) we save the readings, then acknowledge it so the band moves on.
+const sync = { active: false, records: 0, batches: 0, skipped: 0, unknown: 0, latest: null, status: 'idle', error: null };
+let assembler = null, agg = new Map(), idleTimer = null;
+export const hasDevice = () => !!device;
+
+function addReading(r) {
+  const k = minuteKey(new Date(r.ts * 1000));
+  let m = agg.get(k);
+  if (!m) { m = { sum: 0, n: 0, rr: [] }; agg.set(k, m); }
+  m.sum += r.hr; m.n++;
+  if (m.rr.length < 200) m.rr.push(...r.rr);
+}
+
+function commitReadings() {
+  if (!agg.size) return;
+  const batch = agg; agg = new Map();
+  store.update((s) => {
+    for (const [k, m] of batch) s.minutes[k] = { hr: Math.round(m.sum / m.n), rr: m.rr.slice(0, 200) };
+    s.band.lastSync = Date.now();
+  });
+}
+
+function onDataFrame(f) {
+  const type = f[4];
+  diag.frames[type] = (diag.frames[type] || 0) + 1;
+  if (type === PACKET.METADATA) diag.lastMeta = Array.from(f.slice(0, 26), (b) => b.toString(16).padStart(2, '0')).join('');
+  if (type === PACKET.HISTORY) {
+    const r = parseHistoryRecord(f);
+    if (!r) return;
+    if (r.unknown) { sync.unknown++; return; }
+    const now = Date.now() / 1000;
+    if (r.ts < 1577836800 || r.ts > now + 3600 || !r.hr || !r.onWrist) { sync.skipped++; return; }
+    addReading(r);
+    sync.records++;
+    if (!sync.latest || r.ts * 1000 > sync.latest) sync.latest = r.ts * 1000;
+  } else if (type === PACKET.METADATA) {
+    const sub = f[6];
+    if (sub === META.END && f.length >= 25) {
+      commitReadings();
+      sync.batches++;
+      write(buildHistoryAck(counter++, Array.from(f.slice(17, 25)))).catch((e) => { sync.error = e.message; });
+    } else if (sub === META.COMPLETE) {
+      commitReadings();
+      finishSync('done');
+      return;
+    }
+  }
+  if (sync.active) { clearTimeout(idleTimer); idleTimer = setTimeout(() => finishSync('done'), 25000); }
+  emitSoon();
+}
+
+function finishSync(status) {
+  clearTimeout(idleTimer);
+  commitReadings();
+  sync.active = false;
+  sync.status = status;
+  emit();
+}
+
+export async function startSync() {
+  if (!cmdChar) throw new Error('Connect your band first');
+  if (sync.active) return;
+  Object.assign(sync, { active: true, records: 0, batches: 0, skipped: 0, unknown: 0, latest: null, status: 'syncing', error: null });
+  emit();
+  await write(buildStartHistory(counter++));
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => finishSync(sync.records ? 'done' : 'empty'), 25000);
+}
+
+export async function stopSync() {
+  if (!sync.active) return;
+  try { await write(buildAbortHistory(counter++)); } catch { /* ignore */ }
+  finishSync('stopped');
+}
+
+const emit = () => { live.sync = { ...sync }; subs.forEach((f) => f({ ...live })); };
+let emitTimer = null;
+const emitSoon = () => { if (!emitTimer) emitTimer = setTimeout(() => { emitTimer = null; emit(); }, 500); };
 export const onLive = (f) => { subs.add(f); f({ ...live }); return () => subs.delete(f); };
 export const liveState = () => ({ ...live });
 export const bluetoothAvailable = () => typeof navigator !== 'undefined' && !!navigator.bluetooth;
@@ -74,8 +154,19 @@ async function connect() {
         });
         await reply.startNotifications();
       } catch { /* replies are optional */ }
+      try {
+        const dataChar = await svc.getCharacteristic(UUID.data);
+        assembler = new FrameAssembler(onDataFrame);
+        dataChar.addEventListener('characteristicvaluechanged', (ev) => {
+          const v = ev.target.value;
+          assembler.push(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+        });
+        await dataChar.startNotifications();
+        diag.dataChannel = true;
+      } catch (e) { diag.dataChannel = false; console.warn('No data channel', e); }
       await syncClock();
       await sendCommand(CATEGORY.HR_BROADCAST, 1);
+      if (diag.dataChannel) startSync().catch((e) => { sync.error = e.message; });
       await requestBattery();
       clearInterval(batteryTimer);
       batteryTimer = setInterval(() => { if (live.connected) requestBattery().catch(() => {}); }, 10 * 60 * 1000);
@@ -99,7 +190,7 @@ async function connect() {
     setStatus('connected');
   } catch (e) {
     live.connected = false;
-    setStatus('error', e.message);
+    setStatus('error', e.name === 'NetworkError' || /connect/i.test(e.message) ? "Couldn't reach the band. Tap Reconnect and pick it again." : e.message);
     throw e;
   }
 }
@@ -156,6 +247,7 @@ export async function setBandAlarm(when) {
 
 function onDisconnect() {
   flushMinute();
+  if (sync.active) finishSync('interrupted');
   live.connected = false; live.hr = null;
   setStatus('disconnected');
 }

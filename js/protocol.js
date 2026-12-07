@@ -51,7 +51,55 @@ export function buildFrame(seq, cmd, data = []) {
   return new Uint8Array([0xaa, ...lenBytes, crc8(lenBytes), ...payload, ...u32le(crc)]);
 }
 
-export const CMD = { SET_CLOCK: 0x0a, GET_BATTERY: 0x1a, ALARM: 0x42 };
+export const CMD = { SET_CLOCK: 0x0a, ABORT_HISTORY: 0x14, SEND_HISTORY: 0x16, HISTORY_ACK: 0x17, GET_BATTERY: 0x1a, ALARM: 0x42 };
+export const PACKET = { RESPONSE: 0x24, HISTORY: 0x2f, EVENT: 0x30, METADATA: 0x31, CONSOLE: 0x32 };
+export const META = { START: 1, END: 2, COMPLETE: 3 };
+
+export const buildStartHistory = (seq) => buildFrame(seq, CMD.SEND_HISTORY, [0x00]);
+export const buildAbortHistory = (seq) => buildFrame(seq, CMD.ABORT_HISTORY, [0x00]);
+// Acknowledge a HISTORY_END batch: 01 + the exact 8 bytes the band sent at frame offsets 17–24.
+// Without this the band replays the same batch; with it, the band can free that space.
+export const buildHistoryAck = (seq, block8) => buildFrame(seq, CMD.HISTORY_ACK, [0x01, ...block8]);
+
+// The band's data notifications can split one frame across packets, or pack several into one.
+export class FrameAssembler {
+  constructor(onFrame) { this.buf = new Uint8Array(0); this.onFrame = onFrame; }
+  push(chunk) {
+    const merged = new Uint8Array(this.buf.length + chunk.length);
+    merged.set(this.buf); merged.set(chunk, this.buf.length);
+    this.buf = merged;
+    for (;;) {
+      const start = this.buf.indexOf(0xaa);
+      if (start < 0) { this.buf = new Uint8Array(0); return; }
+      if (start > 0) this.buf = this.buf.slice(start);
+      if (this.buf.length < 4) return;
+      const len = this.buf[1] | (this.buf[2] << 8);
+      if (crc8([this.buf[1], this.buf[2]]) !== this.buf[3] || len < 4 || len > 4096) { this.buf = this.buf.slice(1); continue; }
+      const total = len + 4;
+      if (this.buf.length < total) return;
+      const frame = this.buf.slice(0, total);
+      this.buf = this.buf.slice(total);
+      this.onFrame(frame);
+    }
+  }
+}
+
+// Stored record (packet type 0x2F). Layout versions 12 and 24 (Whoop 4.0):
+// unix seconds @11 (u32), heart rate @21, R-R count @22, R-R intervals (u16 ms) from @23, skin contact @55.
+export function parseHistoryRecord(f) {
+  if (f[4] !== PACKET.HISTORY) return null;
+  const version = f[5];
+  if (version !== 24 && version !== 12) return { version, unknown: true };
+  const dv = new DataView(f.buffer, f.byteOffset, f.byteLength);
+  if (f.length < 30) return null;
+  const ts = dv.getUint32(11, true);
+  const hr = f[21];
+  const n = Math.min(f[22], 4);
+  const rr = [];
+  for (let i = 0; i < n; i++) { const v = dv.getUint16(23 + i * 2, true); if (v) rr.push(v); }
+  const onWrist = f.length > 55 ? f[55] !== 0 : true;
+  return { version, ts, hr, rr, onWrist };
+}
 
 export const buildGetBattery = (seq) => buildFrame(seq, CMD.GET_BATTERY, [0x00]);
 

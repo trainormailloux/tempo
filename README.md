@@ -20,7 +20,8 @@ You can also tap **Try it with sample data** to explore every screen without a b
 
 ## What works
 
-- Live heart rate and beat-to-beat (RR) intervals while the app is open and connected
+- Downloads the readings stored on the band (about one per second, kept for days), so it doesn't need to stay connected overnight
+- Live heart rate and beat-to-beat (RR) intervals while connected
 - HRV (RMSSD), resting heart rate, heart-rate zones
 - Strain (0–21), recovery (0–100%), sleep performance and sleep need
 - Recording workouts, plus auto-detected workouts you can save or dismiss
@@ -28,7 +29,7 @@ You can also tap **Try it with sample data** to explore every screen without a b
 
 ## Being worked on
 
-- Downloading the band's stored overnight data (so the app doesn't need to stay open)
+- Sleep stages (needs movement data from the stored records)
 - Reliable alarm timing (setting it works; testing how consistent it is)
 - Apple Health and Strava (need the App Store version)
 
