@@ -51,7 +51,18 @@ export function buildFrame(seq, cmd, data = []) {
   return new Uint8Array([0xaa, ...lenBytes, crc8(lenBytes), ...payload, ...u32le(crc)]);
 }
 
-export const CMD = { SET_CLOCK: 0x0a, ALARM: 0x42 };
+export const CMD = { SET_CLOCK: 0x0a, GET_BATTERY: 0x1a, ALARM: 0x42 };
+
+export const buildGetBattery = (seq) => buildFrame(seq, CMD.GET_BATTERY, [0x00]);
+
+// Command response (type 0x24): [aa][len][crc8][24][seq][cmd][origin seq][result][body...][crc32]
+// result 1 = success. Battery (cmd 0x1a) body = u16le, tenths of a percent.
+export function parseResponse(u8) {
+  if (u8.length < 13 || u8[0] !== 0xaa || u8[4] !== 0x24) return null;
+  const len = u8[1] | (u8[2] << 8);
+  const end = Math.min(u8.length - 4, len);
+  return { cmd: u8[6], origin: u8[7], result: u8[8], body: u8.slice(9, end) };
+}
 
 // Sets the band's clock. A stuck or wrong clock stops alarms from going off.
 // Payload: unix time (LE u32) + 0x01 commit byte (a 4-byte payload is silently ignored).

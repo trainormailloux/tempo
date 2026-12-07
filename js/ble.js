@@ -1,5 +1,5 @@
 // Talks to a Whoop 4.0 over Web Bluetooth (Chrome on a computer or Android, Bluefy/WebBLE on iPhone).
-import { UUID, CATEGORY, buildCommand, buildAlarm, buildSetClock, parseHeartRate } from './protocol.js';
+import { UUID, CATEGORY, CMD, buildCommand, buildAlarm, buildSetClock, buildGetBattery, parseResponse, parseHeartRate } from './protocol.js';
 import { store, logSample, flushMinute } from './store.js';
 
 const live = { hr: null, rr: [], connected: false, status: 'idle', error: null };
@@ -62,11 +62,23 @@ async function connect() {
       diag.cmdChar = true;
       try {
         const reply = await svc.getCharacteristic(UUID.cmdFromStrap);
-        reply.addEventListener('characteristicvaluechanged', (ev) => { diag.replies = [hex(ev.target.value), ...diag.replies].slice(0, 6); emit(); });
+        reply.addEventListener('characteristicvaluechanged', (ev) => {
+          const v = ev.target.value;
+          diag.replies = [hex(v), ...diag.replies].slice(0, 6);
+          const r = parseResponse(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+          if (r && r.cmd === CMD.GET_BATTERY && r.result === 1 && r.body.length >= 2) {
+            const pct = Math.round((r.body[0] | (r.body[1] << 8)) / 10);
+            if (pct >= 0 && pct <= 100) store.update((s) => { s.band.strapBattery = pct; s.band.strapBatteryAt = Date.now(); });
+          }
+          emit();
+        });
         await reply.startNotifications();
       } catch { /* replies are optional */ }
       await syncClock();
       await sendCommand(CATEGORY.HR_BROADCAST, 1);
+      await requestBattery();
+      clearInterval(batteryTimer);
+      batteryTimer = setInterval(() => { if (live.connected) requestBattery().catch(() => {}); }, 10 * 60 * 1000);
     } catch (e) {
       diag.customService = diag.customService || false;
       diag.lastResult = 'Command channel not found: ' + e.message;
@@ -120,6 +132,13 @@ async function write(pkt) {
   emit();
 }
 
+let batteryTimer = null;
+// Asks the band for its own battery level; the answer arrives on the reply channel.
+export async function requestBattery() {
+  if (!cmdChar) return;
+  await write(buildGetBattery(counter++));
+}
+
 // Sets the band's clock to the phone's time (UTC seconds).
 export async function syncClock() {
   if (!cmdChar) return;
@@ -147,7 +166,7 @@ function onDisconnect() {
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (!cmdChar || !live.connected) return;
-    sendCommand(CATEGORY.HR_BROADCAST, document.hidden ? 0 : 1).catch(() => {});
+    sendCommand(CATEGORY.HR_BROADCAST, document.hidden ? 0 : 1).then(() => (document.hidden ? null : requestBattery())).catch(() => {});
   });
   window.addEventListener('pagehide', () => { if (cmdChar && live.connected) sendCommand(CATEGORY.HR_BROADCAST, 0).catch(() => {}); });
 }
