@@ -101,6 +101,7 @@ function finishSync(status) {
   sync.active = false;
   sync.status = status;
   emit();
+  if (cmdChar && live.connected) setTimeout(() => requestBattery().catch(() => {}), 500);
 }
 
 export async function startSync() {
@@ -198,10 +199,14 @@ async function connect() {
         await dataChar.startNotifications();
         diag.dataChannel = true;
       } catch (e) { diag.dataChannel = false; console.warn('No data channel', e); }
+      try { const ev = await svc.getCharacteristic(UUID.events); await ev.startNotifications(); } catch { /* optional */ }
+      // Order matters (from captures of the official app): one confirmed write first,
+      // then the clock, then let the link settle before starting the download.
+      await requestBattery();
       await syncClock();
       await sendCommand(CATEGORY.HR_BROADCAST, 1);
+      await new Promise((r) => setTimeout(r, 1500));
       if (diag.dataChannel) startSync().catch((e) => { sync.error = e.message; });
-      await requestBattery();
       clearInterval(batteryTimer);
       batteryTimer = setInterval(() => { if (live.connected) requestBattery().catch(() => {}); }, 10 * 60 * 1000);
     } catch (e) {
@@ -243,7 +248,13 @@ export async function sendCommand(category, value) {
   await write(buildCommand(counter++, category, value));
 }
 
+const SYNC_CMDS = [CMD.SEND_HISTORY, CMD.HISTORY_ACK, CMD.ABORT_HISTORY];
 async function write(pkt) {
+  if (sync.active && !SYNC_CMDS.includes(pkt[6])) {
+    // Any other command mid-download makes the band stop streaming its stored data.
+    diag.deferred = (diag.deferred || 0) + 1;
+    return;
+  }
   diag.lastSent = Array.from(pkt, (b) => b.toString(16).padStart(2, '0')).join('');
   try {
     if (cmdChar.writeValueWithResponse) await cmdChar.writeValueWithResponse(pkt);
@@ -274,6 +285,7 @@ export async function syncClock() {
 // Sets the band's vibrating alarm for a Date. The band holds one alarm at a time.
 export async function setBandAlarm(when) {
   if (!cmdChar) throw new Error(diag.customService === false ? "TEMPO couldn't find the band's command channel (see Band diagnostics)" : 'Connect your band first');
+  if (sync.active) await stopSync();
   await syncClock();
   await new Promise((r) => setTimeout(r, 300));
   await write(buildAlarm(counter++, Math.floor(when.getTime() / 1000)));
