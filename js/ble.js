@@ -4,7 +4,7 @@ import { store, logSample, flushMinute, minuteKey } from './store.js';
 
 const live = { hr: null, rr: [], connected: false, status: 'idle', error: null };
 // What the band connection actually found, shown in Settings → Band diagnostics.
-export const diag = { frames: {}, lastMeta: null, customService: null, cmdChar: false, services: [], lastSent: null, lastResult: null, replies: [] };
+export const diag = { frames: {}, versions: {}, skips: {}, passes: 0, lastMeta: null, customService: null, cmdChar: false, services: [], lastSent: null, lastResult: null, replies: [] };
 const hex = (dv) => Array.from(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength), (b) => b.toString(16).padStart(2, '0')).join('');
 const subs = new Set();
 let device = null, server = null, cmdChar = null, counter = 1;
@@ -41,9 +41,12 @@ function onDataFrame(f) {
   if (type === PACKET.HISTORY) {
     const r = parseHistoryRecord(f);
     if (!r) return;
-    if (r.unknown) { sync.unknown++; return; }
+    if (r.unknown) { sync.unknown++; diag.versions[r.version] = (diag.versions[r.version] || 0) + 1; return; }
+    diag.versions[r.version] = (diag.versions[r.version] || 0) + 1;
     const now = Date.now() / 1000;
-    if (r.ts < 1577836800 || r.ts > now + 3600 || !r.hr || !r.onWrist) { sync.skipped++; return; }
+    const why = r.ts < 1577836800 || r.ts > now + 3600 ? 'badTime' : !r.hr ? 'noHr' : !r.onWrist ? 'offWrist' : null;
+    if (why) { sync.skipped++; diag.skips[why] = (diag.skips[why] || 0) + 1; return; }
+    if (!sync.earliest || r.ts * 1000 < sync.earliest) sync.earliest = r.ts * 1000;
     addReading(r);
     sync.records++;
     if (!sync.latest || r.ts * 1000 > sync.latest) sync.latest = r.ts * 1000;
@@ -63,9 +66,19 @@ function onDataFrame(f) {
   emitSoon();
 }
 
+let passRecords = 0;
 function finishSync(status) {
   clearTimeout(idleTimer);
   commitReadings();
+  if (status === 'done' && sync.active && sync.records > passRecords && diag.passes < 30 && cmdChar && live.connected) {
+    // Got data this pass: ask again, in case the band paused at a segment boundary.
+    passRecords = sync.records;
+    diag.passes++;
+    write(buildStartHistory(counter++)).catch(() => {});
+    idleTimer = setTimeout(() => finishSync('done'), 25000);
+    emit();
+    return;
+  }
   sync.active = false;
   sync.status = status;
   emit();
@@ -74,7 +87,8 @@ function finishSync(status) {
 export async function startSync() {
   if (!cmdChar) throw new Error('Connect your band first');
   if (sync.active) return;
-  Object.assign(sync, { active: true, records: 0, batches: 0, skipped: 0, unknown: 0, latest: null, status: 'syncing', error: null });
+  Object.assign(sync, { active: true, records: 0, batches: 0, skipped: 0, unknown: 0, latest: null, earliest: null, status: 'syncing', error: null });
+  passRecords = 0; diag.passes = 0;
   emit();
   await write(buildStartHistory(counter++));
   clearTimeout(idleTimer);
