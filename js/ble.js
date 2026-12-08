@@ -76,7 +76,7 @@ function onDataFrame(f) {
       write(buildHistoryAck(counter++, Array.from(f.slice(17, 25)))).catch((e) => { sync.error = e.message; });
     } else if (sub === META.COMPLETE) {
       commitReadings();
-      finishSync('done');
+      finishSync('complete');
       return;
     }
   }
@@ -88,7 +88,8 @@ let passRecords = 0;
 function finishSync(status) {
   clearTimeout(idleTimer);
   commitReadings();
-  if (status === 'done' && sync.active && sync.records > passRecords && diag.passes < 30 && cmdChar && live.connected) {
+  if (status === 'complete') status = 'done';
+  else if (status === 'done' && sync.active && sync.records > passRecords && diag.passes < 30 && cmdChar && live.connected) {
     // Got data this pass: ask again, in case the band paused at a segment boundary.
     passRecords = sync.records;
     diag.passes++;
